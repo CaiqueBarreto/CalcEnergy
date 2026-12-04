@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Usuários · CalcEnergy{% endblock %}
+{% block content %}
+
+<h1>Usuários</h1>
+<p class="subtitle">Gerencie quem tem acesso ao sistema. Apenas administradores veem esta página.</p>
+
+<section class="form-box">
+    <h2>Novo usuário</h2>
+    <form id="form-add">
+        <label>Nome</label>
+        <input type="text" id="nome" placeholder="Ex: Maria Silva">
+
+        <label>Usuário</label>
+        <input type="text" id="usuario" required placeholder="Ex: maria">
+
+        <label>Senha</label>
+        <input type="password" id="senha" required minlength="4" placeholder="Mínimo 4 caracteres">
+
+        <label>Tipo de acesso</label>
+        <select id="tipo">
+            <option value="usuario">Usuário comum (morador)</option>
+            <option value="admin">Administrador</option>
+        </select>
+
+        <button type="submit">Criar usuário</button>
+    </form>
+    <p id="msg-add" class="msg"></p>
+</section>
+
+<h2>Usuários cadastrados</h2>
+<table class="tabela" id="tabela">
+    <thead>
+        <tr>
+            <th>Nome</th>
+            <th>Usuário</th>
+            <th>Tipo</th>
+            <th>Criado em</th>
+            <th>Ações</th>
+        </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+</table>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function carregarUsuarios() {
+    const resp = await fetch('/api/usuarios');
+    if (resp.status === 401) { window.location.href = '/login'; return; }
+    if (resp.status === 403) { window.location.href = '/'; return; }
+    const usuarios = await resp.json();
+
+    const tbody = document.getElementById('tbody');
+    tbody.innerHTML = '';
+    usuarios.forEach(u => {
+        const tr = document.createElement('tr');
+        const tipoTag = u.tipo === 'admin'
+            ? '<span class="status-dot on"></span>Administrador'
+            : '<span class="status-dot"></span>Comum';
+        const criado = u.criado_em ? u.criado_em.split(' ')[0].split('T')[0] : '—';
+        tr.innerHTML = `
+            <td>${u.nome || '—'}</td>
+            <td class="mono">${u.usuario}</td>
+            <td>${tipoTag}</td>
+            <td class="mono">${criado}</td>
+            <td><button class="btn-danger" onclick="removerUsuario(${u.id}, '${u.usuario}')">Remover</button></td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function removerUsuario(id, usuario) {
+    if (!confirm(`Remover o usuário "${usuario}"?`)) return;
+    const resp = await fetch(`/api/usuarios/${id}`, { method: 'DELETE' });
+    const dados = await resp.json();
+    if (!resp.ok) {
+        alert(dados.erro || 'Erro ao remover');
+        return;
+    }
+    carregarUsuarios();
+}
+
+document.getElementById('form-add').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nome = document.getElementById('nome').value.trim();
+    const usuario = document.getElementById('usuario').value.trim();
+    const senha = document.getElementById('senha').value;
+    const tipo = document.getElementById('tipo').value;
+    const msg = document.getElementById('msg-add');
+
+    const resp = await fetch('/api/usuarios', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nome, usuario, senha, tipo })
+    });
+    const dados = await resp.json();
+
+    if (resp.ok) {
+        msg.className = 'msg ok';
+        msg.textContent = `Usuário "${usuario}" criado!`;
+        document.getElementById('form-add').reset();
+        carregarUsuarios();
+    } else {
+        msg.className = 'msg erro';
+        msg.textContent = dados.erro || 'Erro ao criar usuário';
+    }
+});
+
+carregarUsuarios();
+</script>
+{% endblock %}

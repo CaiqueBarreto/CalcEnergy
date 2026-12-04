@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Entrar · CalcEnergy</title>
+<link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+    :root { --blue: #1a1a1a; --blue-deep: #0b0b0b; --green: #FFD700; }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(circle at 15% 10%, #2a2410 0%, #1a1a1a 45%, #0b0b0b 100%);
+        font-family: 'Inter', sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        position: relative;
+        overflow: hidden;
+    }
+
+    /* -------- formas orgânicas de fundo -------- */
+    .blob {
+        position: absolute;
+        pointer-events: none;
+    }
+    .blob-1 {
+        /* mancha clara, canto superior direito */
+        top: -12%; right: -10%;
+        width: 55vw; height: 55vw;
+        max-width: 620px; max-height: 620px;
+        background: rgba(255,255,255,0.07);
+        border-radius: 38% 62% 65% 35% / 45% 40% 60% 55%;
+    }
+    .blob-2 {
+        /* mancha escura, canto inferior esquerdo */
+        bottom: -18%; left: -14%;
+        width: 60vw; height: 60vw;
+        max-width: 680px; max-height: 680px;
+        background: rgba(0,0,0,0.10);
+        border-radius: 45% 55% 40% 60% / 55% 45% 55% 45%;
+    }
+    .blob-ring {
+        /* anel fino, inferior esquerdo */
+        bottom: 6%; left: 4%;
+        width: 220px; height: 220px;
+        border: 1px solid rgba(201,168,76,0.30);
+        border-radius: 50%;
+    }
+    .blob-wave {
+        /* faixa clara, inferior direito */
+        bottom: -6%; right: -6%;
+        width: 40vw; height: 30vw;
+        max-width: 420px; max-height: 320px;
+        background: rgba(255,255,255,0.05);
+        border-radius: 60% 40% 55% 45% / 40% 60% 40% 60%;
+    }
+
+    /* -------- painel de login -------- */
+    .login-scene {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 360px;
+        padding: 20px;
+        text-align: center;
+    }
+    .bolt-icon {
+        width: 96px; height: 96px; object-fit: contain;
+        margin: 0 auto 34px;
+    }
+    .login-title {
+        color: #fff;
+        font-size: 1.05em;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        margin: 0 0 34px;
+        opacity: 0.9;
+    }
+
+    .field {
+        position: relative;
+        margin-bottom: 16px;
+    }
+    .field svg {
+        position: absolute;
+        left: 16px; top: 50%;
+        transform: translateY(-50%);
+        width: 18px; height: 18px;
+        opacity: 0.85;
+    }
+    .field input {
+        width: 100%;
+        padding: 14px 16px 14px 46px;
+        background: rgba(255,255,255,0.08);
+        border: 1px solid rgba(201,168,76,0.55);
+        border-radius: 10px;
+        color: #fff;
+        font-family: 'Inter', sans-serif;
+        font-size: 0.92em;
+        letter-spacing: 0.03em;
+    }
+    .field input::placeholder { color: rgba(255,255,255,0.65); text-transform: uppercase; font-size: 0.85em; letter-spacing: 0.06em; }
+    .field input:focus { outline: none; border-color: #FFD700; background: rgba(255,255,255,0.14); }
+
+    .btn-login {
+        width: 100%;
+        padding: 15px;
+        margin-top: 22px;
+        background: var(--green);
+        color: #111111;
+        border: none;
+        border-radius: 10px;
+        font-family: 'Inter', sans-serif;
+        font-weight: 700;
+        font-size: 0.92em;
+        letter-spacing: 0.06em;
+        cursor: pointer;
+        transition: transform .1s, box-shadow .15s;
+        box-shadow: 0 10px 26px rgba(0,0,0,0.18);
+    }
+    .btn-login:hover { box-shadow: 0 14px 30px rgba(0,0,0,0.22); }
+    .btn-login:active { transform: scale(0.98); }
+
+    .login-alt {
+        margin-top: 18px;
+        font-size: 0.85em;
+        color: rgba(255,255,255,0.75);
+    }
+    .login-alt a { color: rgba(255,255,255,0.9); text-decoration: underline; }
+    .login-alt a:hover { color: #fff; }
+
+    .msg {
+        margin-top: 14px;
+        font-size: 0.85em;
+        color: #fff;
+        background: rgba(0,0,0,0.18);
+        border-radius: 8px;
+        padding: 8px 12px;
+    }
+    .msg:empty { display: none; }
+</style>
+</head>
+<body>
+
+<div class="blob blob-1"></div>
+<div class="blob blob-2"></div>
+<div class="blob blob-ring"></div>
+<div class="blob blob-wave"></div>
+
+<div class="login-scene">
+    <img class="bolt-icon" src="{{ url_for('static', filename='logo.png') }}" alt="CalcEnergy">
+
+    <p class="login-title">CALCENERGY</p>
+
+    <form id="form-login">
+        <div class="field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ffe066" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="8" r="4"/>
+                <path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/>
+            </svg>
+            <input type="text" id="usuario" placeholder="Usuário" autocomplete="username" required autofocus>
+        </div>
+
+        <div class="field">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#ffe066" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="11" width="16" height="9" rx="2"/>
+                <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+            </svg>
+            <input type="password" id="senha" placeholder="Senha" autocomplete="current-password" required>
+        </div>
+
+        <button type="submit" class="btn-login">ENTRAR</button>
+    </form>
+
+    <p id="msg-login" class="msg"></p>
+
+    <p class="login-alt">
+        Não tem conta? <a href="/cadastro">Criar cadastro</a>
+    </p>
+</div>
+
+<script>
+document.getElementById('form-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const usuario = document.getElementById('usuario').value.trim();
+    const senha = document.getElementById('senha').value;
+    const msg = document.getElementById('msg-login');
+
+    const resp = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ usuario, senha })
+    });
+    const dados = await resp.json();
+
+    if (resp.ok) {
+        window.location.href = '/';
+    } else {
+        msg.textContent = dados.erro || 'Erro ao entrar';
+    }
+});
+</script>
+</body>
+</html>

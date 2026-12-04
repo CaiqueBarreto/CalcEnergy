@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}Painel · CalcEnergy{% endblock %}
+{% block content %}
+
+<h1>Painel de monitoramento</h1>
+<p class="subtitle">Leituras atualizadas a cada 5 segundos, recebidas do Arduino/ESP32 (ou do simulador).</p>
+
+<section class="cards" style="align-items:stretch;">
+    <div class="card gauge-card">
+        <span class="card-label">Potência instantânea total</span>
+        <div class="gauge-wrap">
+            <svg viewBox="0 0 200 120" class="gauge-svg">
+                <path d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="#333333" stroke-width="16" stroke-linecap="round"/>
+                <path id="gauge-arc" d="M20,100 A80,80 0 0 1 180,100" fill="none" stroke="#FFD700" stroke-width="16" stroke-linecap="round"
+                      stroke-dasharray="251.33" stroke-dashoffset="251.33"/>
+            </svg>
+            <div class="gauge-center">
+                <div class="gauge-value" id="potencia-total">0 W</div>
+                <div class="gauge-scale">de até <span id="gauge-max-label">3000</span> W</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h7l-1 8 11-14h-7z"/></svg></div>
+        <span class="card-label">Consumo hoje</span>
+        <div class="lcd" id="consumo-hoje">0.000 kWh</div>
+    </div>
+
+    <div class="card">
+        <div class="card-icon"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg></div>
+        <span class="card-label">Custo hoje &middot; R$ {{ '%.5f'|format(tarifa) }}/kWh</span>
+        <div class="lcd" id="custo-hoje">R$ 0,00</div>
+    </div>
+</section>
+
+<h2>Dispositivos</h2>
+<table class="tabela" id="tabela-dispositivos">
+    <thead>
+        <tr>
+            <th></th>
+            <th>Nome</th>
+            <th>Potência nominal</th>
+            <th>Potência atual</th>
+            <th>Status</th>
+            <th>Última leitura</th>
+        </tr>
+    </thead>
+    <tbody id="tbody-dispositivos"></tbody>
+</table>
+
+<h2>Potência instantânea (últimos minutos)</h2>
+<canvas id="grafico-tempo-real" height="90"></canvas>
+
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .gauge-card { min-width: 260px; align-items: center; text-align: center; }
+    .gauge-wrap { position: relative; width: 200px; margin: 6px auto 0; }
+    .gauge-svg { width: 100%; display: block; }
+    #gauge-arc { transition: stroke-dashoffset 0.6s ease; }
+    .gauge-center {
+        position: absolute; left: 0; right: 0; bottom: 6px;
+        display: flex; flex-direction: column; align-items: center;
+    }
+    .gauge-value { font-family: var(--font-display); font-weight: 700; font-size: 1.7em; color: var(--text); }
+    .gauge-scale { font-size: 0.72em; color: var(--text-faint); margin-top: 2px; }
+    .card-icon {
+        width: 34px; height: 34px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 1.05em; margin-bottom: 10px;
+    }
+    .device-icon {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 30px; height: 30px; border-radius: 50%;
+        background: #1f1f1f; border: 1px solid #8a6f1a; margin-right: 4px; font-size: 0.95em;
+    }
+</style>
+
+<script>
+const GAUGE_MAX_W = 3000;      // escala do medidor — ajuste se sua instalação tiver mais carga simultânea
+const GAUGE_ARC_LENGTH = 251.33; // comprimento do arco (metade da circunferência, raio 80)
+document.getElementById('gauge-max-label').textContent = GAUGE_MAX_W;
+
+const ICONE_RAIO = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2L3 14h7l-1 8 11-14h-7z"/></svg>';
+function iconePara(nome) { return ICONE_RAIO; }
+
+function atualizarGauge(potenciaW) {
+    const fracao = Math.min(potenciaW / GAUGE_MAX_W, 1);
+    const offset = GAUGE_ARC_LENGTH * (1 - fracao);
+    const arco = document.getElementById('gauge-arc');
+    arco.setAttribute('stroke-dashoffset', offset);
+    // muda a cor pra âmbar/vermelho perto do limite, como um velocímetro real
+    if (fracao > 0.85) arco.setAttribute('stroke', '#ff6b6b');
+    else if (fracao > 0.6) arco.setAttribute('stroke', '#fbbf24');
+    else arco.setAttribute('stroke', '#FFD700');
+}
+
+const historico = { labels: [], valores: [] };
+const ctx = document.getElementById('grafico-tempo-real');
+const grafico = new Chart(ctx, {
+    type: 'line',
+    data: {
+        labels: historico.labels,
+        datasets: [{
+            label: 'Potência total (W)',
+            data: historico.valores,
+            borderColor: '#FFD700',
+            backgroundColor: 'rgba(255,215,0,0.15)',
+            tension: 0.3,
+            fill: true,
+            pointRadius: 0,
+        }]
+    },
+    options: {
+        animation: false,
+        scales: {
+            y: { beginAtZero: true, grid: { color: '#333333' }, ticks: { color: '#c4bba3' } },
+            x: { grid: { color: '#333333' }, ticks: { color: '#c4bba3' } }
+        },
+        plugins: { legend: { labels: { color: '#c4bba3' } } }
+    }
+});
+
+function formatarHora(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return d.toLocaleTimeString('pt-BR');
+}
+
+async function atualizarDashboard() {
+    try {
+        const resp = await fetch('/api/ultimas-leituras');
+        if (resp.status === 401) { window.location.href = '/login'; return; }
+        const dados = await resp.json();
+
+        document.getElementById('potencia-total').textContent =
+            Math.round(dados.potencia_instantanea_total_w) + ' W';
+        atualizarGauge(dados.potencia_instantanea_total_w);
+
+        document.getElementById('consumo-hoje').textContent =
+            dados.resumo_hoje.consumo_kwh.toFixed(3) + ' kWh';
+        document.getElementById('custo-hoje').textContent =
+            'R$ ' + dados.resumo_hoje.custo.toFixed(2).replace('.', ',');
+
+        const tbody = document.getElementById('tbody-dispositivos');
+        tbody.innerHTML = '';
+        dados.dispositivos.forEach(d => {
+            const tr = document.createElement('tr');
+            const dotClass = d.monitorado_arduino ? 'status-dot on' : 'status-dot';
+            const statusTxt = d.monitorado_arduino ? 'Conectado' : 'Manual';
+            tr.innerHTML = `
+                <td><span class="device-icon">${iconePara(d.nome)}</span></td>
+                <td>${d.nome}</td>
+                <td class="mono">${d.potencia_watts} W</td>
+                <td class="mono">${d.monitorado_arduino ? d.potencia_atual.toFixed(1) + ' W' : '—'}</td>
+                <td><span class="${dotClass}"></span>${statusTxt}</td>
+                <td class="mono">${formatarHora(d.ultima_leitura)}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        const agora = new Date().toLocaleTimeString('pt-BR');
+        historico.labels.push(agora);
+        historico.valores.push(dados.potencia_instantanea_total_w);
+        if (historico.labels.length > 30) {
+            historico.labels.shift();
+            historico.valores.shift();
+        }
+        grafico.update();
+    } catch (e) {
+        console.error('Erro ao atualizar dashboard', e);
+    }
+}
+
+atualizarDashboard();
+setInterval(atualizarDashboard, 5000);
+</script>
+{% endblock %}

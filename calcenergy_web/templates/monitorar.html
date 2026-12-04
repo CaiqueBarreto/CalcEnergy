@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Lançar Consumo · CalcEnergy{% endblock %}
+{% block content %}
+
+<h1>Lançar consumo manual</h1>
+<p class="subtitle">Use esta tela para dispositivos que não estão conectados ao Arduino: informe quantas horas ficaram ligados.</p>
+
+<div id="lista-dispositivos"></div>
+
+<button id="btn-calcular" class="btn-primary">Calcular e Salvar</button>
+<p id="resultado" class="msg"></p>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let dispositivos = [];
+
+async function carregar() {
+    const resp = await fetch('/api/dispositivos');
+    dispositivos = await resp.json();
+    const container = document.getElementById('lista-dispositivos');
+    container.innerHTML = '';
+    dispositivos.forEach(d => {
+        const row = document.createElement('div');
+        row.className = 'form-row';
+        row.innerHTML = `
+            <label>${d.nome} (${d.potencia_watts} W)</label>
+            <input type="number" step="0.1" min="0" placeholder="horas ligado" id="tempo-${d.id}">
+        `;
+        container.appendChild(row);
+    });
+}
+
+document.getElementById('btn-calcular').addEventListener('click', async () => {
+    const resultado = document.getElementById('resultado');
+    let consumoTotal = 0;
+    let custoTotal = 0;
+    let algumEnviado = false;
+
+    for (const d of dispositivos) {
+        const input = document.getElementById(`tempo-${d.id}`);
+        const valor = parseFloat(input.value);
+        if (!isNaN(valor) && valor > 0) {
+            const resp = await fetch('/api/consumo', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ dispositivo_id: d.id, tempo_ligado: valor })
+            });
+            const dados = await resp.json();
+            if (resp.ok) {
+                consumoTotal += dados.consumo_kwh;
+                custoTotal += dados.custo;
+                algumEnviado = true;
+            }
+        }
+    }
+
+    if (algumEnviado) {
+        resultado.className = 'msg ok';
+        resultado.textContent =
+            `Salvo! Consumo total: ${consumoTotal.toFixed(4)} kWh — Custo: R$ ${custoTotal.toFixed(2).replace('.', ',')}`;
+    } else {
+        resultado.className = 'msg erro';
+        resultado.textContent = 'Informe ao menos um valor de horas ligado.';
+    }
+});
+
+carregar();
+</script>
+{% endblock %}

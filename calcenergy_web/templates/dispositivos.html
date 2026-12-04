@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block title %}Dispositivos · CalcEnergy{% endblock %}
+{% block content %}
+
+<h1>Dispositivos</h1>
+
+<section class="form-box">
+    <h2>Adicionar dispositivo</h2>
+    <form id="form-add">
+        <label>Nome do equipamento</label>
+        <input type="text" id="nome" required placeholder="Ex: Micro-ondas">
+
+        <button type="button" id="btn-pesquisar" class="btn-secondary" style="margin-top:10px;">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 21l-4.3-4.3"/><path d="M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z"/></svg> Pesquisar potência automaticamente
+        </button>
+        <p id="msg-pesquisa" class="msg"></p>
+
+        <label>Potência (W)</label>
+        <input type="number" id="potencia" step="0.1" required placeholder="Ex: 1200">
+        <small>Dica: consulte a etiqueta de eficiência energética do aparelho ou o manual.</small>
+
+        <button type="submit">Adicionar</button>
+    </form>
+    <p id="msg-add" class="msg"></p>
+</section>
+
+{% if session.usuario_tipo == 'admin' %}
+<section class="form-box" id="painel-esp32">
+    <h2>Configurar ESP32</h2>
+    <p>Status: <strong id="esp-status">verificando…</strong>
+       <span id="esp-detalhe" style="opacity:.75"></span></p>
+    <p style="opacity:.85">Conecte o ESP32 por USB neste computador, informe o Wi-Fi e envie.
+       O endereço do servidor é enviado automaticamente.</p>
+
+    <label>Nome do Wi-Fi</label>
+    <input type="text" id="esp-ssid" placeholder="Nome da rede" autocomplete="off">
+    <label>Senha do Wi-Fi</label>
+    <input type="password" id="esp-senha" placeholder="Senha da rede" autocomplete="off">
+
+    <details style="margin-top:10px;">
+        <summary>Ajustes de medição (opcional)</summary>
+        <label>Tensão da rede medida (V)</label>
+        <input type="number" id="esp-tensao" step="0.1" placeholder="Em branco = não alterar">
+        <label>Voltas do fio no grampo do sensor</label>
+        <input type="number" id="esp-voltas" step="1" min="1" placeholder="Em branco = não alterar">
+        <label>Fator do sensor (A por volt)</label>
+        <input type="number" id="esp-calib" step="0.01" placeholder="SCT-013-020 = 20">
+        <small>Só são enviados os campos preenchidos; os demais mantêm o valor salvo no ESP32.</small>
+    </details>
+
+    <button type="button" id="btn-esp-enviar" style="margin-top:12px;"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg> Conectar ESP32 e enviar configuração</button>
+    <p id="msg-esp" class="msg"></p>
+    <small>Use o Chrome ou o Edge. Uma janela vai pedir para escolher a porta USB do ESP32.</small>
+
+    <details style="margin-top:12px;">
+        <summary>Primeira vez? Gravar o firmware</summary>
+        <p>Grave uma única vez pela Arduino IDE (placa ESP32 Dev Module, sem bibliotecas extras).</p>
+        <a href="/api/esp32/firmware.ino"><button type="button" class="btn-secondary"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Baixar firmware (.ino)</button></a>
+    </details>
+</section>
+{% endif %}
+
+<h2>Dispositivos cadastrados</h2>
+<table class="tabela" id="tabela">
+    <thead>
+        <tr>
+            <th>Nome</th>
+            <th>Potência (W)</th>
+            <th>Vinculado ao Arduino?</th>
+            <th>Ações</th>
+        </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+</table>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function carregarDispositivos() {
+    const resp = await fetch('/api/dispositivos');
+    if (resp.status === 401) { window.location.href = '/login'; return; }
+    const dispositivos = await resp.json();
+    const tbody = document.getElementById('tbody');
+    tbody.innerHTML = '';
+    dispositivos.forEach(d => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>${d.nome}</td>
+            <td>${d.potencia_watts} W</td>
+            <td>
+                <label class="switch">
+                    <input type="checkbox" ${d.monitorado_arduino ? 'checked' : ''}
+                           onchange="toggleArduino(${d.id}, this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </td>
+            <td><button class="btn-danger" onclick="removerDispositivo(${d.id}, '${d.nome}')">Remover</button></td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+async function toggleArduino(id, ativo) {
+    await fetch(`/api/dispositivos/${id}/arduino`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ativo })
+    });
+}
+
+async function removerDispositivo(id, nome) {
+    if (!confirm(`Remover "${nome}"? Isso também apaga o histórico de consumo dele.`)) return;
+    await fetch(`/api/dispositivos/${id}`, { method: 'DELETE' });
+    carregarDispositivos();
+}
+
+document.getElementById('btn-pesquisar').addEventListener('click', async () => {
+    const nome = document.getElementById('nome').value.trim();
+    const msg = document.getElementById('msg-pesquisa');
+    const btn = document.getElementById('btn-pesquisar');
+
+    if (!nome) {
+        msg.className = 'msg erro';
+        msg.textContent = 'Digite o nome do equipamento primeiro.';
+        return;
+    }
+
+    btn.disabled = true;
+    msg.className = 'msg';
+    msg.textContent = 'Pesquisando...';
+
+    try {
+        const resp = await fetch(`/api/pesquisar-potencia?nome=${encodeURIComponent(nome)}`);
+        const dados = await resp.json();
+
+        if (resp.ok) {
+            document.getElementById('potencia').value = dados.potencia_watts;
+            const fonteTxt = dados.fonte === 'dicionario' ? 'valor típico' : 'estimativa online';
+            msg.className = 'msg ok';
+            msg.textContent = `Encontrado: ${dados.potencia_watts} W (${fonteTxt}). Confira antes de salvar.`;
+        } else {
+            msg.className = 'msg erro';
+            msg.textContent = dados.erro + ' — preencha manualmente.';
+        }
+    } catch (e) {
+        msg.className = 'msg erro';
+        msg.textContent = 'Erro ao pesquisar. Preencha manualmente.';
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+document.getElementById('form-add').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const nome = document.getElementById('nome').value.trim();
+    const potencia = parseFloat(document.getElementById('potencia').value);
+    const msg = document.getElementById('msg-add');
+
+    const resp = await fetch('/api/dispositivos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nome, potencia_watts: potencia })
+    });
+    const dados = await resp.json();
+
+    if (resp.ok) {
+        msg.textContent = `Dispositivo "${nome}" adicionado!`;
+        msg.className = 'msg ok';
+        document.getElementById('form-add').reset();
+        carregarDispositivos();
+    } else {
+        msg.textContent = dados.erro || 'Erro ao adicionar';
+        msg.className = 'msg erro';
+    }
+});
+
+async function carregarEsp32() {
+    if (!document.getElementById('painel-esp32')) return;
+    const r = await fetch('/api/esp32/config');
+    if (!r.ok) return;
+    const d = await r.json();
+    window._esp = d;
+    document.getElementById('esp-status').innerHTML =
+        d.online ? '<span class="dot on"></span> Online' : (d.ultimo_contato ? '<span class="dot off"></span> Offline' : '<span class="dot"></span> Nunca conectou');
+    document.getElementById('esp-detalhe').textContent = d.ultimo_contato
+        ? ` · última leitura ${d.ultimo_contato.replace('T',' ')}` : '';
+}
+
+async function enviarParaEsp32() {
+    const msg = document.getElementById('msg-esp');
+    const ssid = document.getElementById('esp-ssid').value.trim();
+    const senha = document.getElementById('esp-senha').value;
+    const falha = t => { msg.className = 'msg erro'; msg.textContent = t; };
+    if (!ssid) return falha('Informe o nome do Wi-Fi.');
+    if (!('serial' in navigator)) return falha('Este navegador não suporta USB. Use o Chrome ou o Edge.');
+    if (!window._esp) await carregarEsp32();
+    let port;
+    try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 115200 });
+    } catch (e) { return falha('Não foi possível abrir a porta USB: ' + e.message); }
+    msg.className = 'msg'; msg.textContent = 'Enviando…';
+    const enc = new TextEncoder(), writer = port.writable.getWriter();
+    let recebido = '';
+    const leitor = port.readable.getReader(), dec = new TextDecoder();
+    (async () => { try { while (true) { const {value, done} = await leitor.read(); if (done) break; recebido += dec.decode(value); } } catch (e) {} })();
+    const enviar = async t => { await writer.write(enc.encode(t + '\n')); await new Promise(r => setTimeout(r, 400)); };
+    try {
+        await new Promise(r => setTimeout(r, 2000));   // o ESP32 reinicia ao abrir a porta
+        await enviar('SERVER:' + window._esp.url_servidor);
+        await enviar('TOKEN:' + window._esp.token);
+        for (const [id, cmd] of [['esp-tensao','TENSAO'],['esp-voltas','VOLTAS'],['esp-calib','CALIB']]) {
+            const v = document.getElementById(id).value.trim();
+            if (v) await enviar(cmd + ':' + v);
+        }
+        await enviar('WIFI:' + ssid + '|' + senha);
+        await new Promise(r => setTimeout(r, 800));
+        if (recebido.includes('OK WIFI')) {
+            msg.className = 'msg ok';
+            msg.textContent = 'Configuração enviada! Aguarde o status ficar Online (pode levar uns segundos). Se não ficar, confira nome e senha do Wi-Fi.';
+        } else {
+            falha('O ESP32 não respondeu. Confirme que o firmware do CalcEnergy está gravado.');
+        }
+    } catch (e) { falha('Erro ao enviar: ' + e.message); }
+    try { writer.releaseLock(); await leitor.cancel(); await port.close(); } catch (e) {}
+}
+
+if (document.getElementById('painel-esp32')) {
+    document.getElementById('btn-esp-enviar').onclick = enviarParaEsp32;
+    carregarEsp32();
+    setInterval(carregarEsp32, 5000);
+}
+
+carregarDispositivos();
+</script>
+{% endblock %}

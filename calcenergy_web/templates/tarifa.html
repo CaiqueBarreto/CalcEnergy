@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Tarifa · CalcEnergy{% endblock %}
+{% block content %}
+
+<h1>Tarifa de energia</h1>
+<p class="subtitle">
+    Busca automática na base de <strong>Dados Abertos da ANEEL</strong> (oficial e pública) —
+    ou defina o valor manualmente com base na sua conta de luz.
+</p>
+
+<section class="cards">
+    <div class="card">
+        <span class="card-label">Tarifa vigente este mês</span>
+        <div class="lcd" id="tarifa-vigente">R$ 0,00000/kWh</div>
+    </div>
+    <div class="card">
+        <span class="card-label">Distribuidora configurada</span>
+        <div class="lcd lcd-small" id="distribuidora-atual">—</div>
+    </div>
+</section>
+
+<section class="form-box">
+    <h2>Buscar tarifa automaticamente (ANEEL)</h2>
+    <label>Sigla/nome da distribuidora</label>
+    <input type="text" id="distribuidora-input" placeholder="Ex: COELBA">
+    <small>
+        Distribuidora padrão do sistema: <strong>COELBA</strong> (Neoenergia, Bahia).
+        Se sua distribuidora for outra, troque o valor acima antes de buscar
+        (ex: CEMIG-D, LIGHT, ELEKTRO, CELESC).
+    </small>
+    <button id="btn-buscar" class="btn-primary">Buscar na ANEEL agora</button>
+    <p id="msg-buscar" class="msg"></p>
+    <button id="btn-debug" class="btn-secondary">Diagnóstico: ver colunas reais do arquivo</button>
+    <pre id="msg-debug" class="msg" style="white-space:pre-wrap; word-break:break-word; font-family: var(--font-mono); font-size:0.78em;"></pre>
+</section>
+
+<section class="form-box">
+    <h2>Definir manualmente</h2>
+    <p class="subtitle" style="margin-bottom:8px;">Use se a busca automática falhar, ou se você já sabe o valor exato da sua conta.</p>
+    <label>Tarifa (R$/kWh)</label>
+    <input type="number" step="0.00001" id="tarifa-manual-input" placeholder="Ex: 0.89321">
+    <label>Mês de referência</label>
+    <input type="month" id="mes-manual-input">
+    <button id="btn-manual" class="btn-secondary">Salvar valor manual</button>
+    <p id="msg-manual" class="msg"></p>
+</section>
+
+<h2>Histórico de tarifas por mês</h2>
+<table class="tabela" id="tabela-historico">
+    <thead>
+        <tr>
+            <th>Mês</th>
+            <th>Tarifa (R$/kWh)</th>
+            <th>Distribuidora</th>
+            <th>Origem</th>
+            <th>Atualizado em</th>
+        </tr>
+    </thead>
+    <tbody id="tbody-historico"></tbody>
+</table>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+function mesAtualISO() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+async function carregarTarifa() {
+    const resp = await fetch('/api/tarifa');
+    if (resp.status === 401) { window.location.href = '/login'; return; }
+    if (resp.status === 403) { window.location.href = '/'; return; }
+    const dados = await resp.json();
+
+    document.getElementById('tarifa-vigente').textContent =
+        'R$ ' + dados.atual.tarifa_kwh.toFixed(5) + '/kWh';
+    document.getElementById('distribuidora-atual').textContent =
+        dados.distribuidora_configurada || '—';
+    document.getElementById('distribuidora-input').value = dados.distribuidora_configurada || '';
+    document.getElementById('mes-manual-input').value = mesAtualISO();
+
+    const tbody = document.getElementById('tbody-historico');
+    tbody.innerHTML = '';
+    if (dados.historico.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5">Nenhuma tarifa registrada ainda — busque na ANEEL ou defina manualmente acima.</td></tr>';
+        return;
+    }
+    dados.historico.forEach(t => {
+        const origemTag = t.fonte === 'aneel-automatico' ? 'ANEEL' : (t.fonte === 'manual' ? 'Manual' : t.fonte);
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td class="mono">${t.mes_referencia}</td>
+            <td class="mono">R$ ${t.tarifa_kwh.toFixed(5)}</td>
+            <td>${t.distribuidora || '—'}</td>
+            <td>${origemTag}</td>
+            <td class="mono">${t.atualizado_em ? t.atualizado_em.split('.')[0] : '—'}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+document.getElementById('btn-buscar').addEventListener('click', async () => {
+    const distribuidora = document.getElementById('distribuidora-input').value.trim();
+    const msg = document.getElementById('msg-buscar');
+    const btn = document.getElementById('btn-buscar');
+
+    if (!distribuidora) {
+        msg.className = 'msg erro';
+        msg.textContent = 'Informe a distribuidora antes de buscar.';
+        return;
+    }
+
+    btn.disabled = true;
+    msg.className = 'msg';
+    msg.textContent = 'Buscando na base da ANEEL... isso pode levar alguns segundos (o arquivo é grande).';
+
+    try {
+        const resp = await fetch('/api/tarifa/buscar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ distribuidora })
+        });
+        const dados = await resp.json();
+
+        if (resp.ok) {
+            msg.className = 'msg ok';
+            msg.textContent = `Tarifa encontrada: R$ ${dados.resultado.tarifa_kwh.toFixed(5)}/kWh ` +
+                `(TE + TUSD, vigente desde ${dados.resultado.vigencia_inicio}). Aplicada ao mês atual.`;
+            carregarTarifa();
+        } else {
+            msg.className = 'msg erro';
+            msg.textContent = dados.erro || 'Erro ao buscar tarifa';
+        }
+    } catch (e) {
+        msg.className = 'msg erro';
+        msg.textContent = 'Erro de conexão ao buscar a tarifa.';
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+document.getElementById('btn-debug').addEventListener('click', async () => {
+    const distribuidora = document.getElementById('distribuidora-input').value.trim();
+    const msg = document.getElementById('msg-debug');
+    const btn = document.getElementById('btn-debug');
+
+    btn.disabled = true;
+    msg.textContent = 'Baixando amostra do arquivo da ANEEL...';
+
+    try {
+        const resp = await fetch('/api/tarifa/debug-colunas', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ distribuidora })
+        });
+        const dados = await resp.json();
+        msg.textContent = JSON.stringify(dados, null, 2);
+    } catch (e) {
+        msg.textContent = 'Erro ao buscar diagnóstico.';
+    } finally {
+        btn.disabled = false;
+    }
+});
+
+document.getElementById('btn-manual').addEventListener('click', async () => {
+    const tarifa_kwh = parseFloat(document.getElementById('tarifa-manual-input').value);
+    const mes_referencia = document.getElementById('mes-manual-input').value || mesAtualISO();
+    const msg = document.getElementById('msg-manual');
+
+    if (isNaN(tarifa_kwh) || tarifa_kwh <= 0) {
+        msg.className = 'msg erro';
+        msg.textContent = 'Informe um valor de tarifa válido.';
+        return;
+    }
+
+    const resp = await fetch('/api/tarifa/manual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tarifa_kwh, mes_referencia })
+    });
+    const dados = await resp.json();
+
+    if (resp.ok) {
+        msg.className = 'msg ok';
+        msg.textContent = 'Tarifa manual salva!';
+        document.getElementById('tarifa-manual-input').value = '';
+        carregarTarifa();
+    } else {
+        msg.className = 'msg erro';
+        msg.textContent = dados.erro || 'Erro ao salvar';
+    }
+});
+
+carregarTarifa();
+</script>
+{% endblock %}

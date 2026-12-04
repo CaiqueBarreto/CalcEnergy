@@ -1,0 +1,10 @@
+[wokwi]
+version = 1
+elf = "build/sketch_wokwi.ino.elf"
+firmware = "build/sketch_wokwi.ino.bin"
+
+# Este arquivo só é necessário se você usar a extensão "Wokwi for VS Code"
+# para simular localmente. Se você for usar o site https://wokwi.com
+# diretamente (mais simples, não precisa instalar nada), pode ignorar
+# este arquivo — basta criar um projeto novo lá e colar o conteúdo de
+# sketch_wokwi.ino e diagram.json.

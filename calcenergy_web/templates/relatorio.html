@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}Relatório · CalcEnergy{% endblock %}
+{% block content %}
+
+<h1>Relatório de consumo</h1>
+<p class="subtitle">Custo e economia por dia e total do mês, calculados com a tarifa do mês (<span id="tarifa-mes">—</span>).</p>
+
+<div class="rel-acoes">
+    <label class="rel-mes">Mês
+        <select id="sel-mes"></select>
+    </label>
+    <button onclick="carregarTudo()" class="btn-secondary" type="button">↻ Atualizar</button>
+    <a href="/relatorio/exportar-excel" class="btn-secondary rel-link"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg> Baixar Excel</a>
+    <button id="btn-whatsapp" class="btn-secondary" type="button"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/></svg> Enviar resumo por WhatsApp</button>
+</div>
+
+<section class="cards" id="cards-mes">
+    <div class="card">
+        <span class="card-label">Consumo do mês</span>
+        <div class="lcd" id="c-consumo">—</div>
+    </div>
+    <div class="card">
+        <span class="card-label">Custo do mês</span>
+        <div class="lcd" id="c-custo">—</div>
+    </div>
+    <div class="card">
+        <span class="card-label">Economia no mês</span>
+        <div class="lcd" id="c-economia">—</div>
+        <small class="card-nota" id="c-economia-nota"></small>
+    </div>
+</section>
+
+<h2>Resumo por dia</h2>
+<table class="tabela" id="tabela-resumo">
+    <thead>
+        <tr>
+            <th>Data</th>
+            <th>Consumo</th>
+            <th>Custo</th>
+            <th>Economia vs. dia anterior</th>
+        </tr>
+    </thead>
+    <tbody id="tbody-resumo"></tbody>
+    <tfoot id="tfoot-resumo"></tfoot>
+</table>
+<p class="subtitle nota-economia">
+    <strong>Como a economia é calculada:</strong> no dia, é o custo do dia anterior menos o custo do dia
+    (verde = gastou menos; vermelho = gastou mais; “—” = sem registro no dia anterior para comparar).
+    No total do mês, compara com o mesmo período do mês anterior.
+</p>
+
+<details class="detalhes">
+    <summary>Detalhes por dispositivo</summary>
+    <div id="relatorio-container"></div>
+</details>
+
+<div class="totais" id="totais"></div>
+
+{% endblock %}
+
+{% block scripts %}
+<style>
+    .rel-acoes { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; margin-bottom:22px; }
+    .rel-acoes button, .rel-acoes .rel-link { margin-top: 0; }
+    .rel-link { text-decoration:none; display:inline-flex; align-items:center; padding:12px 22px; border-radius:999px; font-size:0.92em; font-weight:600; }
+    .rel-mes { display:flex; flex-direction:column; gap:6px; color:var(--text-dim); font-size:0.8em; font-weight:500; }
+    .rel-mes select { background:var(--bg-panel); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 14px; font-size:0.95em; font-family:var(--font-body); }
+    .card-nota { display:block; margin-top:8px; color:var(--text-faint); font-size:0.78em; }
+    .eco-pos { color: var(--ok); font-weight:600; }
+    .eco-neg { color: var(--danger); font-weight:600; }
+    .eco-nd  { color: var(--text-faint); }
+    #tabela-resumo tfoot td { background: var(--bg-panel-raised); font-weight:700; border-top:2px solid var(--border); border-bottom:none; }
+    .nota-economia { font-size:0.82em; margin-top:-18px; margin-bottom:26px; }
+    .detalhes { margin-bottom: 26px; }
+    .detalhes summary { cursor:pointer; color:var(--amber); font-weight:600; margin-bottom:14px; }
+    .lcd.eco-pos { color: var(--ok); } .lcd.eco-neg { color: var(--danger); }
+</style>
+<script>
+let resumoAtual = null;
+
+function brl(v) { return 'R$ ' + Math.abs(v).toFixed(2).replace('.', ','); }
+function brlSinal(v) { return (v < 0 ? '− ' : '') + brl(v); }
+function fmtData(iso) { const [a, m, d] = iso.split('-'); return `${d}/${m}/${a}`; }
+function nomeMes(ym) {
+    const nomes = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+    return `${nomes[parseInt(ym.slice(5), 10) - 1]} de ${ym.slice(0, 4)}`;
+}
+function celulaEconomia(rs, pct) {
+    if (rs === null || rs === undefined) return '<span class="eco-nd">—</span>';
+    const cls = rs > 0.0000001 ? 'eco-pos' : (rs < -0.0000001 ? 'eco-neg' : 'eco-nd');
+    const seta = rs > 0.0000001 ? '▼ economizou ' : (rs < -0.0000001 ? '▲ gastou a mais ' : '= igual ');
+    const p = (pct === null || pct === undefined) ? '' : ` (${Math.abs(pct).toFixed(1).replace('.', ',')}%)`;
+    const valor = Math.abs(rs) < 0.0000001 ? '' : brl(rs);
+    return `<span class="${cls}">${seta}${valor}${p}</span>`;
+}
+
+async function carregarResumo() {
+    const sel = document.getElementById('sel-mes');
+    const q = sel.value ? `?mes=${encodeURIComponent(sel.value)}` : '';
+    const resp = await fetch('/api/relatorio/resumo' + q);
+    if (resp.status === 401) { window.location.href = '/login'; return; }
+    const r = await resp.json();
+    resumoAtual = r;
+
+    // seletor de meses
+    const anterior = sel.value;
+    sel.innerHTML = r.meses_disponiveis.map(m => `<option value="${m}">${nomeMes(m)}</option>`).join('');
+    sel.value = anterior && r.meses_disponiveis.includes(anterior) ? anterior : r.mes;
+
+    document.getElementById('tarifa-mes').textContent = `R$ ${r.tarifa_kwh.toFixed(5).replace('.', ',')}/kWh`;
+
+    const tbody = document.getElementById('tbody-resumo');
+    const tfoot = document.getElementById('tfoot-resumo');
+    if (!r.dias.length) {
+        tbody.innerHTML = '<tr><td colspan="4">Nenhum consumo registrado neste mês ainda.</td></tr>';
+        tfoot.innerHTML = '';
+    } else {
+        tbody.innerHTML = r.dias.slice().reverse().map(d => `
+            <tr>
+                <td>${fmtData(d.data)}</td>
+                <td class="mono">${d.consumo_kwh.toFixed(3)} kWh</td>
+                <td class="mono">${brl(d.custo)}</td>
+                <td>${celulaEconomia(d.economia_rs, d.economia_pct)}</td>
+            </tr>`).join('');
+        const c = r.comparacao_mes_anterior;
+        tfoot.innerHTML = `
+            <tr>
+                <td>TOTAL DO MÊS</td>
+                <td class="mono">${r.total.consumo_kwh.toFixed(3)} kWh</td>
+                <td class="mono">${brl(r.total.custo)}</td>
+                <td>${c ? celulaEconomia(c.economia_rs, c.economia_pct) : '<span class="eco-nd">— (sem mês anterior)</span>'}</td>
+            </tr>`;
+    }
+
+    document.getElementById('c-consumo').textContent = `${r.total.consumo_kwh.toFixed(3)} kWh`;
+    document.getElementById('c-custo').textContent = brl(r.total.custo);
+    const ce = document.getElementById('c-economia');
+    const cn = document.getElementById('c-economia-nota');
+    const c = r.comparacao_mes_anterior;
+    ce.classList.remove('eco-pos', 'eco-neg');
+    if (c) {
+        ce.textContent = (c.economia_rs < 0 ? '+ ' : '') + brl(c.economia_rs);
+        if (c.economia_rs > 0.0000001) ce.classList.add('eco-pos');
+        if (c.economia_rs < -0.0000001) { ce.classList.add('eco-neg'); }
+        cn.textContent = (c.economia_rs < -0.0000001 ? 'gasto a mais ' : 'economizado ') +
+            `em relação aos dias 1–${c.ate_dia} de ${nomeMes(c.mes_anterior)}`;
+    } else {
+        ce.textContent = '—';
+        cn.textContent = 'Sem dados do mês anterior para comparar.';
+    }
+}
+
+async function deletarRegistro(data, dispositivoId) {
+    if (!confirm('Apagar este registro?')) return;
+    await fetch(`/api/relatorio/${data}/${dispositivoId}`, { method: 'DELETE' });
+    carregarTudo();
+}
+
+async function carregarDetalhes() {
+    const container = document.getElementById('relatorio-container');
+    try {
+        const resp = await fetch('/api/relatorio');
+        if (resp.status === 401) { window.location.href = '/login'; return; }
+        const dados = await resp.json();
+        const tarifa = resumoAtual ? resumoAtual.tarifa_kwh : {{ tarifa if tarifa is defined else 0.18895 }};
+        container.innerHTML = '';
+        if (!dados || dados.length === 0) {
+            container.innerHTML = '<p>Nenhum dado de consumo encontrado ainda.</p>';
+            document.getElementById('totais').innerHTML = '';
+            return;
+        }
+        const porDia = {};
+        dados.forEach(r => { (porDia[r.data] = porDia[r.data] || []).push(r); });
+        Object.keys(porDia).sort().reverse().forEach(data => {
+            let linhas = '';
+            porDia[data].forEach(r => {
+                const origemTag = r.origem === 'arduino' ? 'Arduino' : 'Manual';
+                linhas += `
+                    <tr>
+                        <td>${r.nome}</td>
+                        <td>${r.tempo_total.toFixed(2)} h</td>
+                        <td>${r.consumo_total.toFixed(3)} kWh</td>
+                        <td>${brl(r.consumo_total * tarifa)}</td>
+                        <td>${origemTag}</td>
+                        <td><button class="btn-danger" onclick="deletarRegistro('${data}', ${r.dispositivo_id})">×</button></td>
+                    </tr>`;
+            });
+            const bloco = document.createElement('div');
+            bloco.className = 'dia-bloco';
+            bloco.innerHTML = `
+                <h3>${fmtData(data)}</h3>
+                <table class="tabela">
+                    <thead><tr><th>Dispositivo</th><th>Tempo</th><th>Consumo</th><th>Custo</th><th>Origem</th><th></th></tr></thead>
+                    <tbody>${linhas}</tbody>
+                </table>`;
+            container.appendChild(bloco);
+        });
+    } catch (erro) {
+        console.error('carregarDetalhes: ERRO =', erro);
+        container.innerHTML = '<p style="color:var(--danger)">Erro ao carregar os detalhes. Veja o Console (F12).</p>';
+    }
+}
+
+async function carregarTudo() {
+    try {
+        await carregarResumo();
+        await carregarDetalhes();
+    } catch (e) {
+        console.error('carregarTudo: ERRO =', e);
+    }
+}
+
+document.getElementById('sel-mes').addEventListener('change', carregarTudo);
+
+document.getElementById('btn-whatsapp').addEventListener('click', () => {
+    if (!resumoAtual || !resumoAtual.dias.length) {
+        alert('Não há consumo neste mês para enviar.');
+        return;
+    }
+    const r = resumoAtual, c = r.comparacao_mes_anterior;
+    let texto = `📊 *Relatório CalcEnergy — ${nomeMes(r.mes)}*\n\n` +
+        `Consumo: ${r.total.consumo_kwh.toFixed(3)} kWh\n` +
+        `Custo: ${brl(r.total.custo)}\n`;
+    if (c) texto += (c.economia_rs >= 0 ? 'Economia' : 'Gasto a mais') +
+        ` vs. mês anterior: ${brl(c.economia_rs)}\n`;
+    texto += `\nGerado em ${new Date().toLocaleDateString('pt-BR')}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank');
+});
+
+carregarTudo();
+</script>
+{% endblock %}
